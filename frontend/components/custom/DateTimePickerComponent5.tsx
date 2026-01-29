@@ -1,0 +1,122 @@
+"use client"
+
+import * as React from "react"
+
+import { Button } from "@/components/ui/button"
+import { Calendar } from "@/components/ui/calendar"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import {
+    Popover,
+    PopoverContent,
+    PopoverTrigger,
+} from "@/components/ui/popover"
+
+interface Props {
+    value?: Date
+    onChange: (date: Date) => void
+}
+
+export function DateTimePickerComponent({ value, onChange }: Props) {
+    const [open, setOpen] = React.useState(false);
+    const [month, setMonth] = React.useState<Date | undefined>(value || new Date());
+
+    const currentDateTime = value || new Date();
+    const timeString = currentDateTime.toTimeString().slice(0, 5);
+
+    const handleSelect = (date: Date | undefined) => {
+        console.log("=== handleSelect CALLED ===");
+        console.log("Selected date:", date);
+
+        if (!date) return;
+
+        const [h, m] = timeString.split(":").map(Number);
+        const combined = new Date(
+            date.getFullYear(),
+            date.getMonth(),
+            date.getDate(),
+            h,
+            m,
+            0,
+            0
+        );
+
+        console.log("Combined datetime:", combined);
+        onChange(combined);
+        setOpen(false);
+    };
+
+    const handleTimeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const [h, m] = e.target.value.split(":").map(Number);
+        const combined = new Date(currentDateTime);
+        combined.setHours(h, m, 0, 0);
+
+        console.log("Time changed:", combined);
+        onChange(combined);
+    };
+
+    return (
+        <div className="flex gap-4">
+            <div className="flex flex-col gap-2">
+                <Label>Date</Label>
+                <Popover open={open} onOpenChange={setOpen} modal={true}>
+                    <PopoverTrigger asChild>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            className="w-36 justify-between font-normal"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                console.log("Button clicked");
+                            }}
+                        >
+                            {currentDateTime.toLocaleDateString()}
+                        </Button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                        className="w-auto p-0 z-[100]"
+                        align="start"
+                        side="bottom"
+                        sideOffset={4}
+                        onOpenAutoFocus={(e) => e.preventDefault()}
+                        onCloseAutoFocus={(e) => e.preventDefault()}
+                        onEscapeKeyDown={(e) => e.preventDefault()}
+                        onPointerDownOutside={(e) => {
+                            // Only close if clicking outside both popover AND the trigger button
+                            const target = e.target as HTMLElement;
+                            if (!target.closest('[role="dialog"]')) {
+                                e.preventDefault();
+                            }
+                        }}
+                        onInteractOutside={(e) => {
+                            // Prevent closing when interacting inside the popover
+                            const target = e.target as HTMLElement;
+                            if (target.closest('[role="dialog"]')) {
+                                e.preventDefault();
+                            }
+                        }}
+                    >
+                        <Calendar
+                            mode="single"
+                            selected={currentDateTime}
+                            month={month}
+                            onMonthChange={setMonth}
+                            onSelect={handleSelect}
+                        />
+                    </PopoverContent>
+                </Popover>
+            </div>
+
+            <div className="flex flex-col gap-2">
+                <Label>Time</Label>
+                <Input
+                    type="time"
+                    value={timeString}
+                    step={60}
+                    onChange={handleTimeChange}
+                    className="bg-background appearance-none [&::-webkit-calendar-picker-indicator]:hidden"
+                />
+            </div>
+        </div>
+    );
+}

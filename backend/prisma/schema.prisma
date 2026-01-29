@@ -1,0 +1,507 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+  // output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+//////////////////////
+// USER & ACCESS
+//////////////////////
+
+model User {
+  id           String  @id @default(uuid())
+  name         String
+  phone        String  @unique
+  email        String? @unique
+  passwordHash String?
+
+  roleId String
+  role   Role   @relation(fields: [roleId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  patients Patient[]
+
+  // Relations
+  referredMRIRequests MRIRequest[]   @relation("ReferredByDoctor")
+  examinedMRIRequests MRIRequest[]   @relation("ExaminedByDoctor")
+  assignedMRIRequests MRIRequest[]   @relation("AssignedRequests")
+  notifications       Notification[]
+
+  sessions              Session[]
+  uploadedPrescriptions Prescription[]
+  uploadedReports       MRIReport[]
+  doctorReferralPlans   DoctorReferralPlan[]
+  settlements           Settlement[]
+  statusChanges         MRIRequestStatusLog[]
+}
+
+model Role {
+  id        String   @id @default(uuid())
+  name      RoleType @unique
+  createdAt DateTime @default(now())
+
+  users User[]
+}
+
+enum RoleType {
+  GUEST
+  SUPER_ADMIN
+  ADMIN
+  DOCTOR_INTERNAL
+  DOCTOR_EXTERNAL
+  DOCTOR_ATTENDANT
+  HOSPITAL_ADMIN
+  MRI_TECHNICIAN
+}
+
+model EmailOtp {
+  id        String   @id @default(cuid())
+  email     String
+  otpHash   String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  consumed  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([email])
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  expiresAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+//////////////////////
+// PATIENT (MEDICAL IDENTITY)
+//////////////////////
+
+model Patient {
+  id   String  @id @default(uuid())
+  uhid String? @unique
+
+  // Identity
+  name   String
+  gender Gender?
+  age    Int?
+
+  // Contact (MANDATORY PHONE)
+  phone    String
+  altPhone String?
+  email    String?
+
+  // Address
+  address String?
+  city    String?
+  state   String?
+  pincode String?
+
+  // Optional login (future use)
+  userId String? @unique
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  user     User?        @relation(fields: [userId], references: [id])
+  requests MRIRequest[] @relation("PatientMRIRequests")
+
+  @@index([phone])
+  @@index([uhid])
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+//////////////////////
+// MRI REQUEST
+//////////////////////
+
+model MRIRequest {
+  id String @id @default(uuid())
+
+  patientId   String?
+  patientUhid String?
+
+  // mriType     MRIType
+  scans MRIScan[]
+  notes String?
+
+  status MRIRequestStatus @default(REQUEST_PENDING)
+
+  // Doctor snapshot + relation
+  referredByDoctorId   String
+  referredByDoctorName String
+
+  examinedByDoctorId   String?
+  examinedByDoctorName String?
+
+  assignedToId   String?
+  assignedToName String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  patient Patient? @relation("PatientMRIRequests", fields: [patientId], references: [id])
+
+  referredByDoctor User  @relation("ReferredByDoctor", fields: [referredByDoctorId], references: [id])
+  examinedByDoctor User? @relation("ExaminedByDoctor", fields: [examinedByDoctorId], references: [id])
+  assignedTo       User? @relation("AssignedRequests", fields: [assignedToId], references: [id])
+
+  appointment   Appointment?
+  reports       MRIReport[]
+  prescriptions Prescription[]
+  statusLogs    MRIRequestStatusLog[]
+
+  @@index([patientId])
+  @@index([patientUhid])
+  @@index([status])
+}
+
+// model MRIScan {
+//   id String @id @default(uuid())
+
+//   mriRequestId String
+//   scanPriceId  String?
+//   scanType     MRIType
+
+//   // Optional but VERY useful
+//   bodyPartNote String?
+//   status       MRIScanStatus @default(PENDING)
+
+//   // Pricing (future-proof billing)
+//   price      Float?
+//   discount   Float?
+//   finalPrice Float?
+
+//   createdAt DateTime @default(now())
+//   updatedAt DateTime @updatedAt
+
+//   mriRequest MRIRequest @relation(fields: [mriRequestId], references: [id], onDelete: Cascade)
+//   scanPrice  ScanPrice? @relation(fields: [scanPriceId], references: [id])
+
+//   @@index([mriRequestId])
+//   @@index([scanType])
+// }
+
+model MRIScan {
+  id String @id @default(uuid())
+
+  mriRequestId String
+  scanPriceId  String
+
+  // Snapshot fields (VERY IMPORTANT)
+  scanName  String
+  basePrice Float
+
+  // Per-patient overrides
+  discount   Float?
+  finalPrice Float?
+
+  bodyPartNote String?
+  status       MRIScanStatus @default(PENDING)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  mriRequest MRIRequest @relation(fields: [mriRequestId], references: [id], onDelete: Cascade)
+  scanPrice  ScanPrice  @relation(fields: [scanPriceId], references: [id])
+
+  @@index([mriRequestId])
+  @@index([scanPriceId])
+}
+
+// model ScanPrice {
+//   id        String    @id @default(uuid())
+//   scanType  MRIType   @unique
+//   price     Float
+//   createdAt DateTime  @default(now())
+//   updatedAt DateTime  @updatedAt
+//   mriscans  MRIScan[]
+// }
+
+model ScanPrice {
+  id    String  @id @default(uuid())
+  name  String  @unique // e.g. "MRI Brain", "MRI Knee"
+  code  String? @unique // optional: BRAIN, KNEE, etc.
+  price Float
+
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  scans MRIScan[]
+}
+
+enum MRIScanStatus {
+  PENDING
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+model Prescription {
+  id String @id @default(uuid())
+
+  name String?
+
+  mriRequestId String
+  uploadedById String
+
+  fileUrl  String
+  fileType String? // pdf, jpg, png
+  notes    String?
+
+  createdAt DateTime @default(now())
+
+  mriRequest MRIRequest @relation(fields: [mriRequestId], references: [id])
+  uploadedBy User       @relation(fields: [uploadedById], references: [id])
+
+  @@index([mriRequestId])
+}
+
+enum MRIRequestStatus {
+  REQUEST_PENDING
+  REQUEST_CONFIRMED
+  PATIENT_CONTACTED
+  APPOINTMENT_CONFIRMED
+  MRI_SCAN_DONE
+  REPORT_GENERATED
+  NO_RESPONSE
+  REQUEST_CANCELLED
+}
+
+// enum MRIType {
+//   BRAIN
+//   SPINE_CERVICAL
+//   SPINE_DORSAL
+//   SPINE_LUMBAR
+//   WHOLE_SPINE
+
+//   KNEE
+//   SHOULDER
+//   HIP
+//   ANKLE
+
+//   ABDOMEN
+//   PELVIS
+//   MRCP
+
+//   CARDIAC
+
+//   ANGIO_BRAIN
+//   ANGIO_NECK
+
+//   BREAST
+
+//   ORBIT
+//   IAC
+//   PITUITARY
+
+//   WHOLE_BODY
+
+//   OTHER
+// }
+
+//////////////////////
+// APPOINTMENT
+//////////////////////
+
+model Appointment {
+  id           String @id @default(uuid())
+  mriRequestId String @unique
+
+  scheduledAt DateTime
+  status      AppointmentStatus @default(SCHEDULED)
+  place       String?
+
+  // ✅ SNAPSHOT (immutable)
+  examinedByDoctorId   String?
+  examinedByDoctorName String?
+
+  assignedToId   String?
+  assignedToName String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  mriRequest MRIRequest @relation(fields: [mriRequestId], references: [id])
+  billing    Billing?
+
+  @@index([scheduledAt])
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  RESCHEDULED
+  CANCELLED
+  COMPLETED
+}
+
+//////////////////////
+// MRI REPORTS
+//////////////////////
+
+model MRIReport {
+  id String @id @default(uuid())
+
+  name String?
+
+  mriRequestId String
+  // scanId       String?
+
+  uploadedById String
+
+  fileUrl  String
+  fileType String?
+  version  Int     @default(1)
+
+  sharedWithPatient Boolean @default(false)
+  sharedWithDoctor  Boolean @default(true)
+
+  createdAt DateTime @default(now())
+
+  mriRequest MRIRequest @relation(fields: [mriRequestId], references: [id])
+  uploadedBy User       @relation(fields: [uploadedById], references: [id])
+  // statusLogs MRIRequestStatusLog[]
+}
+
+//////////////////////
+// REFERRAL & COMMISSION
+//////////////////////
+
+model ReferralPlan {
+  id          String  @id @default(uuid())
+  name        String
+  description String?
+
+  percentage Float
+  isActive   Boolean @default(true)
+
+  createdAt DateTime @default(now())
+
+  doctorPlans DoctorReferralPlan[]
+}
+
+model DoctorReferralPlan {
+  id String @id @default(uuid())
+
+  doctorId       String
+  referralPlanId String
+
+  startDate DateTime
+  endDate   DateTime?
+
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now())
+
+  doctor       User         @relation(fields: [doctorId], references: [id])
+  referralPlan ReferralPlan @relation(fields: [referralPlanId], references: [id])
+
+  // ✅ A doctor cannot have the same plan starting on same date twice
+  @@unique([doctorId, referralPlanId, startDate])
+  // ✅ Fast lookup of active plan per doctor
+  @@index([doctorId, isActive])
+}
+
+//////////////////////
+// BILLING & SETTLEMENT
+//////////////////////
+
+model Billing {
+  id            String  @id
+  appointmentId String? @unique
+
+  amount      Float
+  discount    Float @default(0)
+  finalAmount Float
+
+  status      BillingStatus @default(PENDING)
+  paymentMode String?
+  invoiceNo   String?
+
+  createdAt DateTime @default(now())
+
+  appointment Appointment? @relation(fields: [appointmentId], references: [id])
+  settlement  Settlement?
+}
+
+enum BillingStatus {
+  PENDING
+  PAID
+  REFUNDED
+}
+
+model Settlement {
+  id        String @id @default(uuid())
+  billingId String @unique
+  doctorId  String
+
+  // Snapshot values (DO NOT RELATE)
+  referralPlanId     String?
+  referralPercentage Float?
+
+  amount Float
+  status SettlementStatus @default(PENDING)
+  paidAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  billing Billing @relation(fields: [billingId], references: [id])
+  doctor  User    @relation(fields: [doctorId], references: [id])
+}
+
+enum SettlementStatus {
+  PENDING
+  APPROVED
+  PAID
+}
+
+//////////////////////
+// NOTIFICATIONS
+//////////////////////
+
+model Notification {
+  id     String @id @default(uuid())
+  userId String
+
+  title   String
+  message String
+  isRead  Boolean @default(false)
+
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+model MRIRequestStatusLog {
+  id           String           @id @default(uuid())
+  mriRequestId String
+  status       MRIRequestStatus
+  changedById  String?
+  notes        String?
+
+  createdAt DateTime @default(now())
+
+  mriRequest MRIRequest @relation(fields: [mriRequestId], references: [id], onDelete: Cascade)
+  changedBy  User?      @relation(fields: [changedById], references: [id])
+}
